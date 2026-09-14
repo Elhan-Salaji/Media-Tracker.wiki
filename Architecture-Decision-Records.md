@@ -13,6 +13,7 @@ Until #8 the repository held a single German stub, `docs/architecture/ADRs/ADR 0
 | [0003](#adr-0003-jwt-in-httponly-cookies-with-refresh-token-rotation) | JWT in HttpOnly cookies with refresh token rotation | Accepted |
 | [0004](#adr-0004-package-by-feature-in-the-backend) | Package by feature in the backend | Accepted |
 | [0005](#adr-0005-git-flow-with-develop-and-issue-branches) | Git flow with `develop` and issue branches | Accepted |
+| [0006](#adr-0006-anime-folds-into-series-with-enrichment) | Anime folds into series, with Jikan and AniList as enrichment | Proposed |
 
 ---
 
@@ -73,3 +74,23 @@ Until #8 the repository held a single German stub, `docs/architecture/ADRs/ADR 0
 **Decision.** `develop` is the default and integration branch. Every change starts with an issue and a `type/short-description-#issue` branch off `develop`. Commits follow `<type>: <description> #<issue>`, and so does the pull request title. Pull requests into `develop` get squashed, so `develop` holds one commit per change, titled like `fix: clear the four ESLint warnings in the frontend #55 (#69)`. `main` receives release merges from `develop` as merge commits with a SemVer tag, so both branches keep a shared history. Two rulesets protect the branches: changes arrive through pull requests, and the CI jobs and the Commit Check have to pass. The branch and commit rules follow the sister project OccuPi, and `CONTRIBUTING.md` holds the short form.
 
 **Consequences.** Each commit on `develop` links to an issue and to its pull request, and the squash message lists the branch commits. The Commit Check rejects a malformed message before review. Commits from before the rule keep their format, the check starts after `a7ae511`. Nobody pushes to `main` or `develop` directly any more, the repository owner included.
+
+---
+
+## ADR-0006: Anime folds into series, with enrichment
+
+**Status:** Proposed (#11, September 2026). Amends ADR-0002: the one-provider-per-media-type rule still holds, but anime stops being a media type of its own in search.
+
+**Context.** A search returned the same work twice, as `anime` from Jikan and as `series` from the movie and series source. The move to TMDB (#13) raised whether TMDB alone can carry anime. The spike in #11 compared TMDB with Jikan, MyAnimeList, Wikidata, AniList and `Fribb/anime-lists` on eleven titles of different shapes: long-running shows (One Piece, Naruto Shippuden), split cours (Attack on Titan, Bleach TYBW), OVAs (Fullmetal Alchemist: Brotherhood), a film series (Demon Slayer), a standalone film (Your Name.) and five sequels airing in summer 2026.
+
+TMDB models anime the way a viewer counts seasons, finds titles by their romaji name, delivers German data and watch providers, and matched MyAnimeList's episode numbering on every checked episode. It lacks two things the planned features depend on: a per-episode canon signal for completion (#25), and a time of day for the release calendar (#37) — its `air_date` for an episode at 01:00 JST shows German users the wrong day. Jikan has `filler` and `recap` flags per episode but failed uncached requests for a whole afternoon during the spike. AniList gave exact per-episode airing timestamps and answered every request.
+
+**Decision.** TMDB is the only source for anime in search, the library, seasons and episodes; an anime is a `series` or a `movie` like any other. The Jikan anime search provider is removed. Anime-specific data is added in the background from two sources, linked through an id mapping:
+
+- `Fribb/anime-lists` maps TMDB shows, seasons and episode offsets to MyAnimeList and AniList ids. Its TMDB season values are largely copied from TheTVDB, so every mapping is checked against TMDB's episode counts; entries that fail are flagged for manual correction. Wikidata serves as a CC0 cross-check.
+- Jikan supplies `filler` and `recap` flags. They are imported once per episode and stored, because they barely change after an episode airs.
+- AniList supplies airing timestamps for the release calendar, stored in UTC and shown in the viewer's time zone.
+
+Enrichment never sits on the request path: when Jikan or AniList is unreachable, search, library and seasons keep working and only the flags or air times go stale.
+
+**Consequences.** Anime and series duplicates disappear by construction, which shrinks #16 to anime films versus movies. Completion (#25) gets a real canon signal and the release calendar (#37) real air times. The price is three extra dependencies with their own failure modes and terms: `Fribb/anime-lists` and its upstream declare no licence, and AniList's terms and JustWatch's attribution duty for watch providers are open — all three go into #10 before implementation starts. The mapping needs a maintenance path for the cases the sanity check flags, such as Attack on Titan's *The Final Chapters*, which TMDB keeps in Season 0 while the mapping points at season 4. TMDB's Season 0 mixes canon-relevant specials with recaps and shorts, so extras need classification rather than a blanket rule. Evidence: the result comment on #11.
