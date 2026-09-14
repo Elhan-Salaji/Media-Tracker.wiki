@@ -13,7 +13,8 @@ Until #8 the repository held a single German stub, `docs/architecture/ADRs/ADR 0
 | [0003](#adr-0003-jwt-in-httponly-cookies-with-refresh-token-rotation) | JWT in HttpOnly cookies with refresh token rotation | Accepted |
 | [0004](#adr-0004-package-by-feature-in-the-backend) | Package by feature in the backend | Accepted |
 | [0005](#adr-0005-git-flow-with-develop-and-issue-branches) | Git flow with `develop` and issue branches | Accepted |
-| [0006](#adr-0006-anime-folds-into-series-with-enrichment) | Anime folds into series, with Jikan and AniList as enrichment | Proposed |
+| [0006](#adr-0006-anime-folds-into-series-with-enrichment) | Anime folds into series, with Jikan and AniList as enrichment | Proposed, airing times superseded by ADR-0007 |
+| [0007](#adr-0007-terms-of-the-external-sources) | Terms of the external sources | Proposed |
 
 ---
 
@@ -79,7 +80,7 @@ Until #8 the repository held a single German stub, `docs/architecture/ADRs/ADR 0
 
 ## ADR-0006: Anime folds into series, with enrichment
 
-**Status:** Proposed (#11, September 2026). Amends ADR-0002: the one-provider-per-media-type rule still holds, but anime stops being a media type of its own in search.
+**Status:** Proposed (#11, September 2026). The AniList part is superseded by ADR-0007. Amends ADR-0002: the one-provider-per-media-type rule still holds, but anime stops being a media type of its own in search.
 
 **Context.** A search returned the same work twice, as `anime` from Jikan and as `series` from the movie and series source. The move to TMDB (#13) raised whether TMDB alone can carry anime. The spike in #11 compared TMDB with Jikan, MyAnimeList, Wikidata, AniList and `Fribb/anime-lists` on eleven titles of different shapes: long-running shows (One Piece, Naruto Shippuden), split cours (Attack on Titan, Bleach TYBW), OVAs (Fullmetal Alchemist: Brotherhood), a film series (Demon Slayer), a standalone film (Your Name.) and five sequels airing in summer 2026.
 
@@ -94,3 +95,31 @@ TMDB models anime the way a viewer counts seasons, finds titles by their romaji 
 Enrichment never sits on the request path: when Jikan or AniList is unreachable, search, library and seasons keep working and only the flags or air times go stale.
 
 **Consequences.** Anime and series duplicates disappear by construction, which shrinks #16 to anime films versus movies. Completion (#25) gets a real canon signal and the release calendar (#37) real air times. The price is three extra dependencies with their own failure modes and terms: `Fribb/anime-lists` and its upstream declare no licence, and AniList's terms and JustWatch's attribution duty for watch providers are open — all three go into #10 before implementation starts. The mapping needs a maintenance path for the cases the sanity check flags, such as Attack on Titan's *The Final Chapters*, which TMDB keeps in Season 0 while the mapping points at season 4. TMDB's Season 0 mixes canon-relevant specials with recaps and shorts, so extras need classification rather than a blanket rule. Evidence: the result comment on #11.
+
+---
+
+## ADR-0007: Terms of the external sources
+
+**Status:** Proposed (#10, September 2026). Supersedes the airing-time part of ADR-0006: AniList is not used.
+
+**Context.** Media Tracker depends on six search APIs, two mapping datasets and several embedded services, and until #10 nobody had read their terms. The repository is public, and the audit assumed the app is publicly deployed, non-commercial and without ads. Every source was checked on 2026-09-14 against its own published terms for cost, commercial use, attribution, storage, images, rate limits, whether the source is authorised by the data owner, and the risk of losing access. The audit found two blockers beyond licensing: `api.imdbapi.dev`, the current film and series source, no longer resolves, so that search returns nothing; and AniList, named in ADR-0006 for airing times, prohibits use inside competing anime or manga list and tracker services, which Media Tracker is.
+
+**Decision.**
+
+| Source | Decision | Conditions |
+|---|---|---|
+| TMDB | Keep | TMDB logo plus the notice required by §3 of its API terms · data cached for at most six months, so library snapshots are refreshed (#109) · JustWatch credited wherever watch providers appear · key handled per #108 |
+| `api.imdbapi.dev` | Drop | Replaced by TMDB in #13 |
+| Jikan / MyAnimeList | Keep while the app is private, replace before a public deployment | Jikan scrapes MyAnimeList, whose terms forbid automated collection and reuse. Manga search and the broadcast slot move to the official MAL API with a Client ID (#113). Filler and recap flags have no official source; their import stays an accepted risk and is switched off for a public deployment |
+| AniList | Drop | Its terms prohibit use in tracker services and data storage |
+| RAWG | Keep | Credit RAWG with an active link on every page showing its data or images · 20,000 requests a month on the free plan, so caching is required |
+| OpenLibrary | Keep | Metadata is CC0 · descriptive User-Agent with contact (#12) · 1 request per second, 3 when identified · terms re-read once its pages are reachable again |
+| iTunes Search | Replace | Apple permits it for promoting store content only. MusicBrainz (core data CC0, rest CC BY-NC-SA 3.0) and the Cover Art Archive take over music (#112) |
+| `Fribb/anime-lists` | Keep with attribution | No licence of its own; built from `anime-offline-database` (ODbL 1.0, attribution to the project and manami-project) and `Anime-Lists/anime-lists` (no licence). Used at runtime to build the app's own mapping, cross-checked against Wikidata; **never committed to this public repository** as a copy. The maintainers are asked to state a licence |
+| Wikidata | Keep | CC0, no attribution · User-Agent with contact as the Wikimedia policy requires |
+| Google Fonts | Drop | Loading it sends visitors' IP addresses to Google, which LG München I (3 O 17493/20) held unlawful without consent. The icon is served locally (#110) |
+| Demo seed data | Development only | The seeder runs on every empty database today and hotlinks third-party artwork; it is switched to development only (#111) |
+
+Airing times for the release calendar (#37) come from TMDB's per-episode `air_date`, which carries the Japanese broadcast date, combined with the start time and time zone of the MAL API's `broadcast` field. For HELL MODE season 2, TMDB's 19 September 2026 and MAL's Saturdays at 01:00 JST describe the same broadcast.
+
+**Consequences.** Film and series search stays broken until #13 lands, which turns the migration into the most urgent issue. Every kept source now has a written attribution duty, collected in #15. Library entries from TMDB need a refresh job, a first departure from ADR-0001's store-once snapshot. The release calendar loses AniList's exact per-episode timestamps and reconstructs them from two sources, which breaks when a broadcast moves to a different time without TMDB or MAL updating. Completion tracking (#25) keeps its canon signal only while the app is private; a public deployment needs another source or manual curation. Music search changes source and needs the same re-keying as #14. Before any public deployment, #51 has to confirm #110, #111, #113 and the attribution in #15. Evidence: the result comment on #10.
