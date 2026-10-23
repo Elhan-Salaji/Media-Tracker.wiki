@@ -15,6 +15,7 @@ Until #8 the repository held a single German stub, `docs/architecture/ADRs/ADR 0
 | [0005](#adr-0005-git-flow-with-develop-and-issue-branches) | Git flow with `develop` and issue branches | Accepted |
 | [0006](#adr-0006-anime-folds-into-series-with-enrichment) | Anime folds into series, with Jikan and AniList as enrichment | Proposed, airing times superseded by ADR-0007 |
 | [0007](#adr-0007-terms-of-the-external-sources) | Terms of the external sources | Proposed |
+| [0008](#adr-0008-notification-triggers-subscriptions-and-channel-order) | Notification triggers, subscriptions and channel order | Proposed |
 
 ---
 
@@ -123,3 +124,26 @@ Enrichment never sits on the request path: when Jikan or AniList is unreachable,
 Airing times for the release calendar (#37) come from TMDB's per-episode `air_date`, which carries the Japanese broadcast date, combined with the start time and time zone of the MAL API's `broadcast` field. For HELL MODE season 2, TMDB's 19 September 2026 and MAL's Saturdays at 01:00 JST describe the same broadcast.
 
 **Consequences.** Film and series search stays broken until #13 lands, which turns the migration into the most urgent issue. Every kept source now has a written attribution duty, collected in #15. Library entries from TMDB need a refresh job, a first departure from ADR-0001's store-once snapshot. The release calendar loses AniList's exact per-episode timestamps and reconstructs them from two sources, which breaks when a broadcast moves to a different time without TMDB or MAL updating. Completion tracking (#25) keeps its canon signal only while the app is private; a public deployment needs another source or manual curation. Music search changes source and needs the same re-keying as #14. Before any public deployment, #51 has to confirm #110, #111, #113 and the attribution in #15. Evidence: the result comment on #10.
+
+---
+
+## ADR-0008: Notification triggers, subscriptions and channel order
+
+**Status:** Proposed (#36, October 2026). Sets the order and the shape for #28, #37, #38, #39, #40, #41 and #125.
+
+**Context.** M6 is the largest item in the backlog, and four things are missing at once: a release date source, a subscription model, a scheduler and a delivery channel. Building them in the wrong order is the expensive mistake, which is why this record comes before the first line of code. The release data itself is settled: ADR-0007 reconstructs air times from TMDB's per-episode `air_date` and the start time and time zone of the MAL API's `broadcast` field.
+
+Two facts about the first real channel force part of the shape. The users of this instance share one private Discord server, and the message they want depends on their own library, so the rest of the server must not be able to read it. Discord's ephemeral messages — the ones only one user sees — exist only as a reply to an interaction and need an interaction token valid for fifteen minutes, so a bot cannot send one on its own. A shared channel therefore cannot carry a per-user announcement.
+
+**Decision.**
+
+1. A notification is triggered by an event on a work, not by a state change inside the app: a new episode, a new chapter, a season announcement. The scheduler (#39) detects it against the release data of ADR-0007.
+2. A subscription belongs to a user and names one work plus the event types wanted. There is no other subscriber type: no server, no channel, no franchise, no genre. #38 keeps the model it describes.
+3. The release calendar (#37) and subscriptions read the same data. The calendar is the passive view over the whole library, a subscription the active push over a chosen subset. There is no second query path for the same facts.
+4. One notification per user and event is the unit of truth, with type, payload, read state and timestamp (#28). Delivery is a separate concern: a `NotificationChannel` interface with one implementation per channel, and a delivery record per notification and channel that carries the idempotency. #39 writes the notification and never calls a channel itself, so a channel that is down cannot fail the scheduled check.
+5. The channel order is the in-app feed (#28), then Discord (#125), then email (#40), then web push (#41). The feed comes first because it needs no infrastructure and no permissions, it is testable, and friend recommendations (#30) wait on it as well. Discord comes second because it reaches a phone without HTTPS, a service worker, VAPID keys, a mail server or an unsubscribe link, and because the users already share one server. Web push stays last for the reasons #41 names: it needs HTTPS, a service worker, VAPID keys and subscription storage, and on iOS it only works for an installed PWA.
+6. Discord delivers by direct message to the linked user, never into a shared channel. A private thread per user and a channel per user would both carry a per-user message, and both are rejected as server furniture that grows with the number of users. Ephemeral replies are kept for what they are for: the answers to `/tracked`, `/next` and `/link`.
+7. A Discord account is linked by a one-time code shown in the app and redeemed with `/link <code>`; the backend stores `discordUserId` on the user. This avoids OAuth2 and a public callback URL, so linking works before the environment of #51 exists. Unlinking happens in the app, and a user without a link simply has no Discord channel.
+8. Every channel is opt-in and off by default, chosen per channel on one settings page.
+
+**Consequences.** #38 needs no polymorphic owner and the bot needs no account of its own, because the subscriber is always a user. The bot cannot ship before #51: a gateway connection has to stay open, which a developer machine is not, and a Discord webhook, which would need no process at all, can neither send a direct message nor answer a slash command. Because delivery is private and the server is ours, #113 is not a precondition for Discord; it remains one for the public deployment in #51, as ADR-0007 says. `DISCORD_BOT_TOKEN` is write access to every server the bot joins, so #108 comes first. The delivery record per notification and channel is more bookkeeping than #39 sketched, and it is what keeps a restart from buzzing a phone twice. A direct message fails with 403 when a user has server direct messages switched off, which is reported on the settings page instead of retried forever. Email and web push shrink to one `NotificationChannel` each and stop being the next thing to build, so the `blocked by` line on #41 becomes an ordering statement rather than a dependency. The order also adds something nobody planned: the channel settings page has to exist before the second channel does, which lands in #125 together with the link.
